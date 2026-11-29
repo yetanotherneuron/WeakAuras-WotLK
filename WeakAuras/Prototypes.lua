@@ -2845,7 +2845,7 @@ Private.event_prototypes = {
       local result = {}
       local powerType = trigger.use_powertype and trigger.powertype
 
-      if trigger.powertype == 4 then
+      if powerType == 4 then
         local _, class = UnitClass("player")
         result.events = result.events or {}
         tinsert(result.events, "UNIT_COMBO_POINTS")
@@ -2871,7 +2871,7 @@ Private.event_prototypes = {
       end
 
       -- Register shared events unless we're in the FRAME_UPDATE case
-      if (not (unit and not Private.multiUnitUnits[unit])) or (trigger.powertype == 4) then
+      if (not (unit and not Private.multiUnitUnits[unit])) or (powerType == 4) then
         AddUnitEventForEvents(result, unit, "UNIT_DISPLAYPOWER")
         AddUnitEventForEvents(result, unit, "UNIT_NAME_UPDATE")
         if trigger.use_ignoreDead or trigger.use_ignoreDisconnected then
@@ -3812,7 +3812,10 @@ Private.event_prototypes = {
           return trigger.subeventSuffix and trigger.subeventPrefix and (trigger.subeventSuffix == "_DAMAGE" or trigger.subeventPrefix == "DAMAGE_SHIELD" or trigger.subeventPrefix == "DAMAGE_SPLIT" or trigger.subeventSuffix == "_HEAL")
         end,
         store = true,
-        conditionType = "bool"
+        conditionType = "bool",
+        conditionTest = function(state, needle)
+          return state and (state.critical == 1) == (needle == 1)
+        end,
       },
       {
         name = "glancing",
@@ -3823,7 +3826,10 @@ Private.event_prototypes = {
           return trigger.subeventSuffix and trigger.subeventPrefix and (trigger.subeventSuffix == "_DAMAGE" or trigger.subeventPrefix == "DAMAGE_SHIELD" or trigger.subeventPrefix == "DAMAGE_SPLIT")
         end,
         store = true,
-        conditionType = "bool"
+        conditionType = "bool",
+        conditionTest = function(state, needle)
+          return state and (state.glancing == 1) == (needle == 1)
+        end,
       },
       {
         name = "crushing",
@@ -3834,7 +3840,10 @@ Private.event_prototypes = {
           return trigger.subeventSuffix and trigger.subeventPrefix and (trigger.subeventSuffix == "_DAMAGE" or trigger.subeventPrefix == "DAMAGE_SHIELD" or trigger.subeventPrefix == "DAMAGE_SPLIT")
         end,
         store = true,
-        conditionType = "bool"
+        conditionType = "bool",
+        conditionTest = function(state, needle)
+          return state and (state.crushing == 1) == (needle == 1)
+        end,
       },
       -- we don't have isOffHand :(
       {
@@ -3847,17 +3856,6 @@ Private.event_prototypes = {
         end,
         store = true,
         conditionType = "number"
-      },
-      {
-        name = "overEnergize",
-        display = L["Over Energize"],
-        type = "number",
-        init = "arg",
-        store = true,
-        conditionType = "number",
-        enable = function(trigger)
-          return trigger.subeventSuffix and (trigger.subeventSuffix == "_ENERGIZE")
-        end
       },
       {
         name = "powerType",
@@ -4494,7 +4492,7 @@ Private.event_prototypes = {
     type = "item",
     events = {},
     internal_events = function(trigger, untrigger)
-      local itemName = type(trigger.itemName) == "number" and trigger.itemName or string.format("%q", trigger.itemName or "0")
+      local itemName = trigger.itemName or 0
       local events = {
         "ITEM_COOLDOWN_READY:" .. itemName,
         "ITEM_COOLDOWN_CHANGED:" .. itemName,
@@ -5604,13 +5602,11 @@ Private.event_prototypes = {
     progressType = "timed",
     triggerFunction = function(trigger)
       local ret = [[return
-      function (states)
+      function (states, event, slotId)
         local totemType = %s;
         local triggerTotemName = %q
         local triggerTotemPattern = %q
         local triggerTotemPatternOperator = %q
-        local triggerTotemIcon = %s
-        local triggerTotemIconOperator = %q
         local clone = %s
         local inverse = %s
         local remainingCheck = %s
@@ -5620,15 +5616,16 @@ Private.event_prototypes = {
         end
 
         if (totemType) then -- Check a specific totem slot
+          if slotId and event == "PLAYER_TOTEM_UPDATE" and totemType ~= slotId then
+            -- PLAYER_TOTEM_UPDATE for a different slot
+            return false
+          end
+
           local _, totemName, startTime, duration, icon = GetTotemInfo(totemType);
-          active = (startTime and startTime ~= 0);
+          local active = (startTime and startTime ~= 0);
 
           if not Private.ExecEnv.CheckTotemName(totemName, triggerTotemName, triggerTotemPattern, triggerTotemPatternOperator) then
             active = false;
-          end
-
-          if not Private.ExecEnv.CheckTotemIcon(icon, triggerTotemIcon, triggerTotemIconOperator) then
-            active = false
           end
 
           if (inverse) then
@@ -5661,10 +5658,9 @@ Private.event_prototypes = {
         elseif inverse then -- inverse without a specific slot
           local found = false;
           for i = 1, 4 do
-            local _, totemName, startTime, duration, icon = GetTotemInfo(i);
+            local _, totemName, startTime = GetTotemInfo(i);
             if ((startTime and startTime ~= 0)
               and Private.ExecEnv.CheckTotemName(totemName, triggerTotemName, triggerTotemPattern, triggerTotemPatternOperator)
-              and Private.ExecEnv.CheckTotemIcon(icon, triggerTotemIcon, triggerTotemIconOperator)
             ) then
               found = true;
             end
@@ -5677,18 +5673,17 @@ Private.event_prototypes = {
             state.name = triggerTotemName;
             state.totemName = triggerTotemName;
             if (triggerTotemName) then
-              state.icon = Private.ExecEnv.GetSpellIcon(triggerTotemName)
+              state.icon = select(3, GetSpellInfo(triggerTotemName))
             end
           else
             states[cloneId] = nil
           end
-        else -- check all slots
+        else -- cloning, check all slots
           for i = 1, 4 do
             local _, totemName, startTime, duration, icon = GetTotemInfo(i);
-            active = (startTime and startTime ~= 0);
+            local active = (startTime and startTime ~= 0);
 
             if not Private.ExecEnv.CheckTotemName(totemName, triggerTotemName, triggerTotemPattern, triggerTotemPatternOperator)
-              or not Private.ExecEnv.CheckTotemIcon(icon, triggerTotemIcon, triggerTotemIconOperator)
             then
               active = false;
             end
@@ -5723,13 +5718,12 @@ Private.event_prototypes = {
         return true;
       end
       ]];
-      local totemName = tonumber(trigger.totemName) and GetSpellInfo(tonumber(trigger.totemName)) or trigger.totemName;
+      local spellId = trigger.use_totemName and tonumber(trigger.totemName);
+      local totemName = spellId and GetSpellInfo(spellId) or trigger.totemName;
       ret = ret:format(trigger.use_totemType and tonumber(trigger.totemType) or "nil",
         trigger.use_totemName and totemName or "",
         trigger.use_totemNamePattern and trigger.totemNamePattern or "",
         trigger.use_totemNamePattern and trigger.totemNamePattern_operator or "",
-        trigger.use_icon and trigger.icon or "nil",
-        trigger.use_icon and trigger.icon_operator or "",
         trigger.use_clones and "true" or "false",
         trigger.use_inverse and "true" or "false",
         trigger.use_remaining and tonumber(trigger.remaining or 0) or "nil",
@@ -5755,14 +5749,6 @@ Private.event_prototypes = {
         name = "totemNamePattern",
         display = L["Totem Name Pattern Match"],
         type = "longstring",
-      },
-      {
-        name = "icon",
-        display = L["Totem Icon"],
-        type = "number",
-        conditionType = "number",
-        operator_types = "only_equal",
-        store = true,
       },
       {
         name = "inverse",
@@ -5810,10 +5796,10 @@ Private.event_prototypes = {
       local ret = [[
         local itemName = %s
         local exactSpellMatch = %s
-        local _, itemLink = GetItemInfo(itemName)
+        local name, itemLink = GetItemInfo(itemName)
         local itemId = tonumber(itemName) or (itemLink and tonumber(itemLink:match("item:(%%d+)")))
         if not exactSpellMatch and tonumber(itemName) then
-          itemName = GetItemInfo(itemName)
+          itemName = name or itemName
         end
         local count = GetItemCount(itemName or "", %s, %s);
       ]];
@@ -6099,16 +6085,6 @@ Private.event_prototypes = {
         desc = L["Enchant Name or ID"],
         type = "string",
         test = "true"
-      },
-      {
-        name = "enchantID",
-        hidden = true,
-        test = "true",
-        display = L["Enchant ID"],
-        store = true,
-        conditionType = "number",
-        operator_types = "only_equal",
-        noProgressSource = true
       },
       {
         name = "stacks",
@@ -6761,14 +6737,13 @@ Private.event_prototypes = {
       local ret = [[
         local inverse = %s
         local triggerItemName = %s
-        local _, itemLink = GetItemInfo(triggerItemName)
+        local itemName, itemLink = GetItemInfo(triggerItemName)
         local itemId = tonumber(triggerItemName) or (itemLink and tonumber(itemLink:match("item:(%%d+)")))
         local icon = GetItemIcon(triggerItemName) or ""
         local itemSlot = %s
       ]]
 
       ret = ret ..[[
-        local itemName = triggerItemName
         local equipped = WeakAuras.CheckForItemEquipped(triggerItemName, itemSlot)
       ]]
 
@@ -7158,6 +7133,7 @@ Private.event_prototypes = {
   ["Crowd Controlled"] = {
     type = "unit",
     events = {
+      ["events"] = {"PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED"},
       ["unit_events"] = {
         ["player"] = {"UNIT_AURA"}
       }

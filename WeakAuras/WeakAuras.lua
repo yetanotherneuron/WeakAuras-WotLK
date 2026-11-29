@@ -301,6 +301,7 @@ local importing = false;
 -- squelches actions and sounds from auras. is used e.g. to prevent lots of actions/sounds from triggering
 -- on login or after closing the options dialog
 local squelch_actions = true;
+local inLoadingScreen = true;
 
 -- Load functions, keyed on id
 local loadFuncs = {};
@@ -1290,6 +1291,7 @@ loadedFrame:RegisterEvent("ADDON_LOADED");
 loadedFrame:RegisterEvent("PLAYER_LOGIN");
 loadedFrame:RegisterEvent("PLAYER_LOGOUT")
 loadedFrame:RegisterEvent("PLAYER_ENTERING_WORLD");
+loadedFrame:RegisterEvent("PLAYER_LEAVING_WORLD");
 local isInitialLogin
 loadedFrame:SetScript("OnEvent", function(self, event, ...)
   if(event == "ADDON_LOADED") then
@@ -1353,9 +1355,12 @@ loadedFrame:SetScript("OnEvent", function(self, event, ...)
     for id in pairs(db.displays) do
       Private.ClearAuraEnvironment(id)
     end
+  elseif event == "PLAYER_LEAVING_WORLD" then
+    inLoadingScreen = true
   else
     local callback
     if(event == "PLAYER_ENTERING_WORLD") then
+      inLoadingScreen = false
       -- Schedule events that need to be handled some time after login
       local now = GetTime()
       callback = function()
@@ -1435,6 +1440,10 @@ function Private.SquelchingActions(uid)
   end
 
   return false
+end
+
+function WeakAuras.InLoadingScreen()
+  return inLoadingScreen
 end
 
 function Private.PauseAllDynamicGroups()
@@ -1544,6 +1553,8 @@ local function GetInstanceTypeAndSize()
       elseif playerDifficulty == 1 then
         difficulty = "heroic"
       end
+    elseif instanceType == "party" and difficultyIndex == 2 then
+      difficulty = "heroic"
     else
       if difficultyIndex == 1 or difficultyIndex == 2 then
         difficulty = "normal"
@@ -3460,7 +3471,7 @@ function Private.HandleChatAction(message_type, message, message_dest, message_d
     end
   elseif(message_type == "SMARTRAID") then
     if UnitInBattleground("player") then
-      pcall(function() SendChatMessage(message, "CHAT_MSG_BATTLEGROUND") end)
+      pcall(function() SendChatMessage(message, "BATTLEGROUND") end)
     elseif UnitInRaid("player") then
       pcall(function() SendChatMessage(message, "RAID") end)
     elseif UnitInParty("player") then
@@ -5970,13 +5981,20 @@ function Private.FindUnusedId(prefix)
 end
 
 function WeakAuras.SetModel(frame, unused, model_fileId, isUnit, isDisplayInfo)
+  local x, y, z = frame:GetPosition()
+  frame:SetPosition(0, 0, 0)
   if isDisplayInfo then
-    pcall(frame.SetDisplayInfo, frame, model_fileId)
+    if frame.SetDisplayInfo then
+      pcall(frame.SetDisplayInfo, frame, tonumber(model_fileId))
+    else
+      frame:ClearModel()
+    end
   elseif isUnit then
     pcall(frame.SetUnit, frame, model_fileId)
   else
     pcall(frame.SetModel, frame, model_fileId)
   end
+  frame:SetPosition(x, y, z)
 end
 
 function Private.IsCLEUSubevent(subevent)
